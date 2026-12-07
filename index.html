@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<title>BEERTIMER</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: #000; color: #fff; }
+  body {
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    font-weight: 900;
+    text-transform: uppercase;
+    letter-spacing: -0.02em;
+    display: flex;
+    flex-direction: column;
+    min-height: 100dvh;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    transition: background 0.08s, color 0.08s;
+  }
+  body.flash { background: #fff; color: #000; }
+  body.flash .rule { border-color: #000; }
+  body.flash #meter { border-color: #000; }
+  body.flash #meter-fill { background: #000; }
+
+  header, footer { padding: 16px 20px; display: flex; justify-content: space-between; align-items: baseline; }
+  .rule { border-bottom: 3px solid #fff; }
+  footer { border-top: 3px solid #fff; border-bottom: none; flex-direction: column; align-items: stretch; gap: 14px; }
+  .brand { font-size: 22px; letter-spacing: 0.04em; }
+  .tag { font-size: 12px; font-weight: 700; letter-spacing: 0.12em; }
+
+  main { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 20px; }
+  #status { font-size: 14px; font-weight: 700; letter-spacing: 0.2em; margin-bottom: 8px; }
+  #time {
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    font-variant-numeric: tabular-nums;
+    font-size: clamp(64px, 22vw, 220px);
+    line-height: 0.9;
+    letter-spacing: -0.04em;
+  }
+  #hint { margin-top: 18px; font-size: 13px; font-weight: 700; letter-spacing: 0.12em; opacity: 0.6; }
+
+  button {
+    font: inherit;
+    font-size: 20px;
+    letter-spacing: 0.08em;
+    background: #fff;
+    color: #000;
+    border: 3px solid #fff;
+    padding: 18px;
+    width: 100%;
+    cursor: pointer;
+    text-transform: uppercase;
+  }
+  button:active { background: #000; color: #fff; }
+  button.ghost { background: #000; color: #fff; font-size: 14px; padding: 12px; }
+  button.ghost:active { background: #fff; color: #000; }
+  .row { display: flex; gap: 10px; }
+
+  .label { display: flex; justify-content: space-between; font-size: 11px; font-weight: 700; letter-spacing: 0.14em; margin-bottom: 6px; }
+  #meter { position: relative; height: 18px; border: 3px solid #fff; }
+  #meter-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #fff; }
+  #meter-thr { position: absolute; top: -8px; bottom: -8px; width: 3px; background: #888; }
+
+  input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 3px; background: #fff; outline: none; margin: 12px 0 4px; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; background: #fff; border: 3px solid #000; outline: 3px solid #fff; border-radius: 0; }
+  input[type=range]::-moz-range-thumb { width: 22px; height: 22px; background: #fff; border: 3px solid #000; border-radius: 0; }
+
+  #history { list-style: none; font-size: 15px; font-variant-numeric: tabular-nums; }
+  #history li { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #333; }
+  #history li:first-child { font-size: 20px; }
+  #history:empty::after { content: "INGA TIDER ÄN"; font-size: 12px; letter-spacing: 0.14em; opacity: 0.5; }
+
+  .hidden { display: none !important; }
+  #err { font-size: 13px; letter-spacing: 0.08em; border: 3px solid #fff; padding: 12px; }
+</style>
+</head>
+<body>
+  <header class="rule">
+    <div class="brand">BEERTIMER</div>
+    <div class="tag" id="mic-state">MIK: AV</div>
+  </header>
+
+  <main>
+    <div id="status">REDO</div>
+    <div id="time">0:00.00</div>
+    <div id="hint">TRYCK START OCH GE MIKROFONEN TILLÅTELSE</div>
+  </main>
+
+  <footer>
+    <div id="err" class="hidden"></div>
+
+    <button id="start">START</button>
+
+    <div id="controls" class="hidden">
+      <div class="label"><span>LJUDNIVÅ</span><span id="sens-val">KÄNSLIGHET 50</span></div>
+      <div id="meter"><div id="meter-fill"></div><div id="meter-thr"></div></div>
+      <input type="range" id="sens" min="1" max="100" value="50" aria-label="Känslighet">
+      <div class="row" style="margin-top:10px">
+        <button class="ghost" id="toggle">MANUELL START/STOPP</button>
+        <button class="ghost" id="reset">NOLLSTÄLL</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="label"><span>SENASTE TIDER</span><span id="clear" style="cursor:pointer">RENSA</span></div>
+      <ol id="history"></ol>
+    </div>
+  </footer>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const timeEl = $('time'), statusEl = $('status'), hintEl = $('hint');
+  const meterFill = $('meter-fill'), meterThr = $('meter-thr');
+  const sens = $('sens'), sensVal = $('sens-val');
+
+  // ---- State ----
+  // idle -> running -> done -> running ...
+  let state = 'idle';
+  let t0 = 0, elapsed = 0;
+  let lastTrigger = 0;
+  const COOLDOWN_MS = 900;       // ignorera ekon/studs efter en smäll
+  let baseline = 0.01;           // långsam bakgrundsnivå (RMS)
+  let analyser, buf, wakeLock = null;
+
+  // ---- Format ----
+  function fmt(ms) {
+    const totalCs = Math.floor(ms / 10);
+    const cs = totalCs % 100;
+    const s = Math.floor(totalCs / 100) % 60;
+    const m = Math.floor(totalCs / 6000);
+    return `${m}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+  }
+
+  // ---- Threshold from sensitivity (higher sensitivity -> lower threshold) ----
+  function threshold() {
+    const v = +sens.value;               // 1..100
+    return 0.95 - (v / 100) * 0.85;      // 0.94 .. 0.10 (peak amplitude)
+  }
+  function updateSens() {
+    sensVal.textContent = 'KÄNSLIGHET ' + sens.value;
+    meterThr.style.left = `calc(${(threshold() * 100).toFixed(1)}% - 1px)`;
+    localStorage.setItem('bt-sens', sens.value);
+  }
+  sens.value = localStorage.getItem('bt-sens') || 50;
+  sens.addEventListener('input', updateSens);
+  updateSens();
+
+  // ---- History ----
+  let history = JSON.parse(localStorage.getItem('bt-history') || '[]');
+  function renderHistory() {
+    const ol = $('history');
+    ol.innerHTML = '';
+    history.slice(0, 8).forEach((h, i) => {
+      const li = document.createElement('li');
+      const d = new Date(h.at);
+      li.innerHTML = `<span>${fmt(h.ms)}</span><span>${d.toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' })}</span>`;
+      ol.appendChild(li);
+    });
+  }
+  function saveResult(ms) {
+    history.unshift({ ms, at: Date.now() });
+    history = history.slice(0, 50);
+    localStorage.setItem('bt-history', JSON.stringify(history));
+    renderHistory();
+  }
+  $('clear').addEventListener('click', () => { history = []; localStorage.removeItem('bt-history'); renderHistory(); });
+  renderHistory();
+
+  // ---- Timer control ----
+  function flash() {
+    document.body.classList.add('flash');
+    setTimeout(() => document.body.classList.remove('flash'), 120);
+    if (navigator.vibrate) navigator.vibrate(60);
+  }
+  function toggle() {
+    const now = performance.now();
+    if (state === 'running') {
+      elapsed = now - t0;
+      state = 'done';
+      timeEl.textContent = fmt(elapsed);
+      statusEl.textContent = 'KLAR';
+      hintEl.textContent = 'BANKA IGEN FÖR NY RUNDA';
+      saveResult(elapsed);
+    } else {
+      t0 = now;
+      elapsed = 0;
+      state = 'running';
+      statusEl.textContent = 'DRICK!';
+      hintEl.textContent = 'BANKA I BORDET FÖR ATT STOPPA';
+    }
+    flash();
+  }
+  function reset() {
+    state = 'idle';
+    elapsed = 0;
+    timeEl.textContent = fmt(0);
+    statusEl.textContent = 'LYSSNAR';
+    hintEl.textContent = 'BANKA I BORDET FÖR ATT STARTA';
+  }
+  $('toggle').addEventListener('click', () => { lastTrigger = performance.now(); toggle(); });
+  $('reset').addEventListener('click', reset);
+
+  // ---- Main loop ----
+  function loop() {
+    const now = performance.now();
+
+    if (analyser) {
+      analyser.getFloatTimeDomainData(buf);
+      let peak = 0, sum = 0;
+      for (let i = 0; i < buf.length; i++) {
+        const a = Math.abs(buf[i]);
+        if (a > peak) peak = a;
+        sum += buf[i] * buf[i];
+      }
+      const rms = Math.sqrt(sum / buf.length);
+
+      meterFill.style.width = Math.min(100, peak * 100) + '%';
+
+      const thr = threshold();
+      // En smäll = hög topp OCH tydligt över bakgrundsljudet (så att jämn hög musik inte triggar)
+      const isBang = peak >= thr && peak > baseline * 6 && (now - lastTrigger) > COOLDOWN_MS;
+      if (isBang) {
+        lastTrigger = now;
+        toggle();
+      }
+      // uppdatera bakgrundsnivån långsamt (inte under/direkt efter smäll)
+      if (now - lastTrigger > COOLDOWN_MS) {
+        baseline = baseline * 0.98 + rms * 0.02;
+      }
+    }
+
+    if (state === 'running') timeEl.textContent = fmt(now - t0);
+    requestAnimationFrame(loop);
+  }
+
+  // ---- Wake lock (håll skärmen tänd) ----
+  async function keepAwake() {
+    try {
+      if ('wakeLock' in navigator) {
+        wakeLock = await navigator.wakeLock.request('screen');
+      }
+    } catch (e) { /* ignore */ }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && analyser) keepAwake();
+  });
+
+  // ---- Start mic ----
+  $('start').addEventListener('click', async () => {
+    const err = $('err');
+    err.classList.add('hidden');
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('Mikrofon stöds inte här. Öppna sidan via https i Safari/Chrome.');
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+      });
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      const ctx = new Ctx();
+      if (ctx.state === 'suspended') await ctx.resume();
+      const src = ctx.createMediaStreamSource(stream);
+      analyser = ctx.createAnalyser();
+      analyser.fftSize = 1024;
+      analyser.smoothingTimeConstant = 0;
+      src.connect(analyser);
+      buf = new Float32Array(analyser.fftSize);
+
+      lastTrigger = performance.now(); // ignorera klicket/ljudet direkt vid start
+      $('start').classList.add('hidden');
+      $('controls').classList.remove('hidden');
+      $('mic-state').textContent = 'MIK: PÅ';
+      reset();
+      keepAwake();
+    } catch (e) {
+      err.textContent = 'KUNDE INTE STARTA MIKROFONEN: ' + (e.message || e.name);
+      err.classList.remove('hidden');
+    }
+  });
+
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
